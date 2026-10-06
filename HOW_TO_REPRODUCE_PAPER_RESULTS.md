@@ -1,7 +1,7 @@
 # How to Reproduce the Paper Results
 
 Minimal, command-first recipe to reproduce the experiments and figures from the
-"PyINE: A Framework for Scalable Elicitation and Oversight via Code Execution" paper.
+["PyINE: A Framework for Scalable Elicitation and Oversight via Code Execution"](https://arxiv.org/abs/2610.04737).
 
 Each step lists the commands and links to the deep-dive doc for context. For the
 broader framework workflow, see [`EXPERIMENTATION_GUIDE.md`](./EXPERIMENTATION_GUIDE.md).

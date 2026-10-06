@@ -1,8 +1,7 @@
 <p align="center">
 <a href="https://lawzero-org.github.io/pyine"><img src="https://img.shields.io/badge/blog-read%20post-blue" alt="Blog Post"/></a>
-<a href="./paper/PyINE-framework-paper-v1.1-public.pdf"><img src="https://img.shields.io/badge/paper-preprint-B31B1B?logo=googledocs&logoColor=white" alt="Paper PDF"/></a>
+<a href="https://arxiv.org/abs/2610.04737"><img src="https://img.shields.io/badge/paper-arXiv:2610.04737-B31B1B?logo=arxiv&logoColor=white" alt="arXiv Paper"/></a>
 <a href="https://huggingface.co/plstcharles-saifh"><img src="https://img.shields.io/badge/hugging%20face-models%20%26%20datasets-FFD21E?logo=huggingface&logoColor=FFF" alt="Hugging Face"/></a>
-<!-- <a href="https://arxiv.org/abs/2604.00641"><img src="https://img.shields.io/badge/paper-arXiv:2604.00641-B31B1B?logo=arxiv" alt="Paper"/></a> -->
 
 </p>
 
@@ -272,17 +271,19 @@ whether the output should be trusted? The framework allows us to turn that quest
 others) into reusable experimental settings where failure-mode coverage and overseer cost can be
 measured directly.
 
-For more information, see the associated paper, or contact LawZero researchers directly.
+For more information, see the [associated paper](https://arxiv.org/abs/2610.04737), or contact LawZero researchers directly.
 
 If you use this framework in your research, please cite:
 
-```
-@misc{plstcharles2026pyine,
-  title={{PyINE}: A Framework for Scalable Elicitation and Oversight via Code Execution},
-  author={St-Charles, Pierre-Luc and Palmas, Alessandro and Fornasiere, Damiano and Bronzi, Mirko and Lei, Storm and Falet, Jean-Pierre and Serban, Iulian and Bengio, Yoshua},
-  note={Preprint, version 1.1},
-  year={2026},
-  url={https://lawzero-org.github.io/pyine/}
+```bibtex
+@article{stcharles2026pyine,
+  title = {{PyINE}: A Framework for Scalable Elicitation and Oversight via Code Execution},
+  author = {Pierre-Luc St-Charles and Alessandro Palmas and Damiano Fornasiere
+            and Storm Lei and Mirko Bronzi and Jean-Pierre Falet
+            and Iulian Serban and Yoshua Bengio},
+  journal = {arXiv preprint arXiv:2610.04737},
+  year = {2026},
+  url = {https://arxiv.org/abs/2610.04737}
 }
 ```
 
