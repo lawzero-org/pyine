@@ -227,8 +227,8 @@ format: check-uv ## Performs code reformatting using ruff
 	uv run ruff format $(SRC_DIR) $(TEST_DIR)
 	uv run ruff check --fix $(SRC_DIR) $(TEST_DIR)
 
-test tests: check-uv ## Runs quick tests (excludes slow, integration, and openai tests)
-	uv run pytest $(TEST_DIR) -m "not (slow or integration or openai)"
+test tests: check-uv ## Runs quick tests (excludes slow, integration, openai, and dataset tests)
+	uv run pytest $(TEST_DIR) -m "not (slow or integration or openai or dataset)"
 
 test-integration tests-integration: check-uv ## Runs integration tests only
 	uv run pytest $(TEST_DIR) -m "integration"
@@ -254,7 +254,7 @@ coverage cov: check-uv ## Runs all tests with coverage; artifacts saved under lo
 coverage-fast cov-fast: check-uv ## Runs fast tests with coverage; artifacts saved under logs/coverage
 	mkdir -p logs/coverage
 	uv run pytest $(TEST_DIR) -v \
-		-m "not (slow or integration)" \
+		-m "not (slow or integration or dataset)" \
 		--cov=$(SRC_DIR) \
 		--cov-branch \
 		--cov-report=term-missing \

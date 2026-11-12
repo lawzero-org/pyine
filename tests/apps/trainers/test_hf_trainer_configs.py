@@ -92,6 +92,7 @@ def test_register_hydra_configs_registers_sweepers(
     assert ("hydra/sweeper", "wandb_sweeper_base") in sweeper_configs
 
 
+@pytest.mark.dataset  # needs the TACO dataset configs
 def test_v0_rl_eval_base_uses_vllm_and_respects_runtime_dry_run(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
