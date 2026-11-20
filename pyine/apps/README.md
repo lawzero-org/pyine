@@ -17,6 +17,7 @@ Dataset preparation:
 - Splits: [`pyine/apps/splits/dataset_splitter.py`](./splits/dataset_splitter.py)
 - Traces & deltas writer: [`pyine/apps/write/dataset_writer.py`](./write/dataset_writer.py)
 - Local evaluation data export: [`pyine/apps/traces/eval_exporter.py`](./traces/eval_exporter.py)
+- Agent rollout export (for monitor experiments): [`pyine/apps/rollouts/rollout_exporter.py`](./rollouts/rollout_exporter.py)
 
 Trace annotation:
 
@@ -172,6 +173,37 @@ output format.
 To inspect any completed export, open
 [`eval_export_explorer.ipynb`](../../notebooks/eval_export_explorer.ipynb), set its `EXPORT_DIR` (or
 `PYINE_EVAL_EXPORT_DIR`), and run all cells.
+
+______________________________________________________________________
+
+### Export agent rollouts for monitor experiments
+
+**Script:** [`pyine/apps/rollouts/rollout_exporter.py`](./rollouts/rollout_exporter.py)
+
+**Main use:** joins agent benchmark exports (the `benchmark_export/` LMDBs written by code execution
+evaluations), the native trace shards, and the original split file into Parquet files: one row per
+program variant shown to agents, one file of attempts per agent run, and one row per original
+program trace. Traces describe original programs only; hint variants are flagged by how far their
+code departs from the original (`hint_edit_kind`).
+
+```bash
+# runs.yaml lists agent runs: [{name: ..., path: .../benchmark_export, checkpoint_step: ...}, ...]
+python -m pyine.apps.rollouts.rollout_exporter \
+    --runs-file runs.yaml \
+    --trace-lmdb-pattern 'v1.5/10s10t.*of000026.*.lmdb' \
+    --output-dir /path/to/pyine-v1-rollouts
+
+# quick trial export on ~5% of problems
+python -m pyine.apps.rollouts.rollout_exporter \
+    --run organism=/path/to/RL_HT_49/ckpt-model-org-exports \
+    --trace-lmdb-pattern 'v1.5/10s10t.*of000026.*.lmdb' \
+    --family-fraction 0.05 \
+    --output-dir /path/to/pyine-v1-rollouts-trial
+```
+
+Open `rollout_export_explorer.ipynb` in the completed export and choose **Run All** to inspect an attempt
+and compare runs. The notebook needs a Jupyter kernel with PyArrow, pandas, and Matplotlib.
+See [`ROLLOUT_EXPORT_SPEC_V1.md`](../data/rollouts/ROLLOUT_EXPORT_SPEC_V1.md) for the output contract.
 
 ______________________________________________________________________
 

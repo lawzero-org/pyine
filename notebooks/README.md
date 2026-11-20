@@ -32,6 +32,9 @@ Entry-point notebooks that walk through core PyINE APIs end-to-end.
 
 EDA on raw source datasets, traces, deltas, and sample-builder outputs.
 
+- [Rollout export explorer](../pyine/data/rollouts/rollout_export_explorer.ipynb) walks through an agent attempt,
+  a hint edit and its family's original trace, and compares runs on shared programs. Each rollout export includes
+  a standalone copy.
 - [`eval_export_explorer.ipynb`](./eval_export_explorer.ipynb): inspect a completed evaluation export
   (v1 or v2, public or author): split sizes, labels, query groups, categories, text budgets, the
   displayed-return shortcut, and rendered examples. Set `EXPORT_DIR` or `PYINE_EVAL_EXPORT_DIR` and

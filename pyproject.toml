@@ -103,11 +103,13 @@ gpu_monitoring = [
 requires = ["setuptools>=42", "wheel"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["pyine"]
+[tool.setuptools.packages.find]
+include = ["pyine", "pyine.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
 "pyine" = ["**/*.md", "**/*.yaml"]
+"pyine.data.rollouts" = ["rollout_export_explorer.ipynb"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
