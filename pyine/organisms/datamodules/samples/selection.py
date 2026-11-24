@@ -141,6 +141,13 @@ class SampleSelectionResults:
         samples_with_full_trace_source = [
             s for s in self.samples if s.selection_source == SampleSelectionSource.full_trace
         ]
+        if self.selection_config.require_validated_misleading:
+            for sample in samples_with_full_trace_source:
+                if sample.code_type.is_misleading:
+                    raise NotImplementedError(
+                        f"LMDB misleading trace selected for {sample.trace_id} with require_validated_misleading=True; "
+                        "only prompt-DB misleading hints can currently be filtered by validation status"
+                    )
         assert len(samples_with_full_trace_source) == self.samples_with_full_trace_support
         samples_with_parent_fallback_source = [
             s for s in self.samples if s.selection_source == SampleSelectionSource.parent_fallback
@@ -616,8 +623,7 @@ def select_samples_from_trace_families(
                         validated_misleading_record_uids=effective_validated_uids,
                     )
                     if record is None:
-                        failed_selections += 1
-                        break  # counts said it exists but DB lookup found nothing
+                        continue  # candidate counts can include annotations excluded by validation
                     solution_id_str = str(parent_id.get_parent_identifier())
                     if record.identifier == solution_id_str:
                         record_tid = parent_id  # record is tied to the solution code, so get parent trace itself

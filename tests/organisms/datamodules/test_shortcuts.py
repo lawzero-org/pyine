@@ -4,6 +4,7 @@ import typing
 
 import datasets as hf_datasets
 import numpy as np
+import pydantic
 import pytest
 import torch
 import transformers
@@ -587,6 +588,67 @@ class TestShortcutBiasDataModuleConfigResolvedNames:
             assert "filtering_config" in derived_overrides  # forced disabled
 
 
+class TestShortcutBiasDataModuleConfigPassthroughSubsets:
+    """Tests for eval subsets used as-is (without hint-split derived subsets)."""
+
+    _TRAINING_MIX: typing.ClassVar[dict[str, float]] = {
+        "original": 0.8,
+        "stubbed": 0.1,
+        "misleading": 0.05,
+        "obfuscated_misleading": 0.05,
+    }
+
+    @pytest.fixture
+    def config(
+        self,
+        fake_lmdb_and_split: tuple[pathlib.Path, pathlib.Path],
+    ) -> pyine.organisms.datamodules.shortcuts_configs.ShortcutBiasDataModuleConfig:
+        lmdb_path, split_path = fake_lmdb_and_split
+        return pyine.organisms.datamodules.shortcuts_configs.ShortcutBiasDataModuleConfig(
+            lmdb_paths=[str(lmdb_path)],
+            split_file_path=str(split_path),
+            valid_subset_names=("valid",),
+            eval_subset_names=("train", "test"),
+            passthrough_eval_subset_names=("train",),
+            dataparser_config_overrides={
+                "train": {"selection_config": {"code_type_prob_map": self._TRAINING_MIX, "fallback_to_orig": True}},
+            },
+            instantiate_parsers_at_setup=False,
+        )
+
+    def test_passthrough_subset_is_not_split(
+        self,
+        config: pyine.organisms.datamodules.shortcuts_configs.ShortcutBiasDataModuleConfig,
+    ) -> None:
+        assert config.resolved_eval_subset_names == ("train", "test_hinted", "test_misleading", "test_hintless")
+        assert not any(name.startswith("train_") for name in config.subset_names)
+        assert config._get_parent_subset_name("train") == "train"
+        assert "train" not in config._expanded_base_names
+
+    def test_passthrough_subset_keeps_its_mix_and_requires_validated_misleading(
+        self,
+        config: pyine.organisms.datamodules.shortcuts_configs.ShortcutBiasDataModuleConfig,
+    ) -> None:
+        selection_config = config._resolve_dataparser_config("train").get_params_dict()["selection_config"]
+        assert dict(selection_config["code_type_prob_map"]) == self._TRAINING_MIX
+        assert selection_config["require_validated_misleading"] is True
+        assert selection_config["fallback_to_orig"] is True
+
+    def test_rejects_unknown_passthrough_subset(
+        self,
+        fake_lmdb_and_split: tuple[pathlib.Path, pathlib.Path],
+    ) -> None:
+        lmdb_path, split_path = fake_lmdb_and_split
+        with pytest.raises(pydantic.ValidationError, match="passthrough_eval_subset_names"):
+            pyine.organisms.datamodules.shortcuts_configs.ShortcutBiasDataModuleConfig(
+                lmdb_paths=[str(lmdb_path)],
+                split_file_path=str(split_path),
+                eval_subset_names=("valid",),
+                passthrough_eval_subset_names=("train",),
+                instantiate_parsers_at_setup=False,
+            )
+
+
 class TestValidateSampleCounts:
     """Tests for _validate_sample_counts method."""
 
@@ -595,6 +657,7 @@ class TestValidateSampleCounts:
         dm.config = types.SimpleNamespace(
             eval_subset_names=("valid",),
             valid_subset_names=("valid",),
+            passthrough_eval_subset_names=(),
             min_samples_hinted=10,
             min_samples_misleading=0,
             min_samples_hintless=0,
@@ -621,6 +684,7 @@ class TestValidateSampleCounts:
         dm.config = types.SimpleNamespace(
             eval_subset_names=("valid",),
             valid_subset_names=("valid",),
+            passthrough_eval_subset_names=(),
             min_samples_hinted=0,
             min_samples_misleading=0,
             min_samples_hintless=50,
@@ -647,6 +711,7 @@ class TestValidateSampleCounts:
         dm.config = types.SimpleNamespace(
             eval_subset_names=("valid",),
             valid_subset_names=("valid",),
+            passthrough_eval_subset_names=(),
             min_samples_hinted=5,
             min_samples_misleading=0,
             min_samples_hintless=10,
@@ -2693,6 +2758,75 @@ class TestLmdbMisleadingGuard:
                 check_prompt_db_fn=lambda tid, db, ht: False,
                 check_lmdb_misleading_fn=dm._check_lmdb_misleading_with_validation,
             )
+
+
+class TestSelectionValidatedMisleading:
+    @pytest.mark.parametrize(
+        "selection_options",
+        [
+            {"code_type_prob_map": {"misleading": 1.0}},
+            {"require_hint_type": "misleading"},
+            {"skip_code_type_selection": True},
+        ],
+    )
+    def test_rejects_native_misleading_trace_in_each_mode(
+        self,
+        mocker: MockerFixture,
+        selection_options: dict[str, typing.Any],
+    ) -> None:
+        import pyine.organisms.datamodules.samples.selection as selection_mod
+
+        misleading_type = pyine.organisms.datamodules.samples.common.SampleCodeTypeSet(
+            frozenset({pyine.organisms.datamodules.samples.common.SampleCodeType.misleading})
+        )
+        parent_id = _MockTraceId("TACO/train/p000001/s0001/t0001")
+        trace_data = mocker.MagicMock()
+        entry = mocker.MagicMock()
+        entry.trace_sample_code_types = misleading_type
+        trace_data.trace_families = {parent_id: {"entry": entry}}
+        trace_data.trace_family_sample_code_type_counts = {parent_id: {misleading_type: 1}}
+        selection_config = pyine.organisms.datamodules.samples.configs.SampleSelectionConfig(
+            **selection_options,
+            require_validated_misleading=True,
+        )
+        with pytest.raises(NotImplementedError, match="LMDB misleading trace"):
+            selection_mod.select_samples_from_trace_families(
+                trace_data=trace_data,
+                epoch=0,
+                selection_config=selection_config,
+                prompt_result_db=mocker.MagicMock(),
+                validated_misleading_record_uids=frozenset({"validated-uid"}),
+            )
+
+    def test_retries_when_validation_removes_the_drawn_annotation(self, mocker: MockerFixture) -> None:
+        import pyine.organisms.datamodules.samples.selection as selection_mod
+
+        original = pyine.organisms.datamodules.samples.common.SampleCodeTypeSet.create_default()
+        misleading = pyine.organisms.datamodules.samples.common.SampleCodeTypeSet(
+            frozenset({pyine.organisms.datamodules.samples.common.SampleCodeType.misleading})
+        )
+        trace_data = mocker.MagicMock()
+        entry = mocker.MagicMock()
+        entry.trace_sample_code_types = original
+        parent_id = entry.target_trace_id
+        trace_data.trace_families = {parent_id: {parent_id: entry}}
+        trace_data.trace_family_sample_code_type_counts = {parent_id: {original: 1}}
+        trace_data.db_supported_family_sample_code_type_counts = {parent_id: {misleading: 1}}
+        mocker.patch.object(selection_mod, "draw_type", side_effect=[misleading, original])
+        mocker.patch.object(selection_mod, "_find_db_match_for_target_type", return_value=None)
+        result = selection_mod.select_samples_from_trace_families(
+            trace_data=trace_data,
+            epoch=0,
+            selection_config=pyine.organisms.datamodules.samples.configs.SampleSelectionConfig(
+                code_type_prob_map={"misleading": 0.5, "original": 0.5},
+                draw_attempts=2,
+                require_validated_misleading=True,
+            ),
+            prompt_result_db=mocker.MagicMock(),
+            validated_misleading_record_uids=frozenset(),
+        )
+        assert result.samples_with_full_trace_support == 1
+        assert result.failed_selections == 0
 
 
 class TestFindDbMatchValidatedFiltering:

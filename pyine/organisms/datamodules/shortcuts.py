@@ -668,9 +668,11 @@ class ShortcutBiasDataModule(
             subset_info_parts.append(f"{subset_name}={len(traces)}")
         subset_info = ", ".join(subset_info_parts)
         hint_types_str = ", ".join(hint_type.value for hint_type in self.config.eval_hint_types)
+        passthrough_str = ", ".join(self.config.passthrough_eval_subset_names)
         logger.info(
             f"shortcuts datamodule setup complete:"
             f"\n\tevaluation_strategy={self.config.evaluation_strategy.value} + hint_types=[{hint_types_str}]"
+            f"\n\tpassthrough_eval_subsets=[{passthrough_str}]"
             f"\n\tsubsets=[{subset_info}]"
         )
 
@@ -1279,7 +1281,7 @@ class ShortcutBiasDataModule(
             ValueError: If any derived subset has fewer samples than the configured minimum.
         """
         all_base_names = {*self.config.eval_subset_names, *self.config.valid_subset_names}
-        for eval_subset_name in sorted(all_base_names):
+        for eval_subset_name in sorted(all_base_names - set(self.config.passthrough_eval_subset_names)):
             if eval_subset_name not in subset_traces_meta:
                 continue
             parent_trace_count = (

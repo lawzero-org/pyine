@@ -53,6 +53,8 @@ class TraceFilteringResults:
     """Number of traces filtered out because the solution exceeded the per-solution trace cap."""
     filtered_by_traces_per_problem_cap: int
     """Number of traces filtered out because the problem exceeded the per-problem trace cap."""
+    filtered_by_families_per_solution_cap: int = 0  # with default for backward compatibility
+    """Number of traces filtered out because the solution exceeded the per-solution family cap."""
 
     @property
     def orig_trace_count(self) -> int:
@@ -89,6 +91,7 @@ class TraceFilteringResults:
         assert 0 <= self.filtered_by_traces_per_family_cap <= self.filtered_trace_count
         assert 0 <= self.filtered_by_traces_per_solution_cap <= self.filtered_trace_count
         assert 0 <= self.filtered_by_traces_per_problem_cap <= self.filtered_trace_count
+        assert 0 <= self.filtered_by_families_per_solution_cap <= self.filtered_trace_count
         filtered_sum = (
             self.filtered_by_step_count
             + self.filtered_by_code_length
@@ -97,6 +100,7 @@ class TraceFilteringResults:
             + self.filtered_by_traces_per_family_cap
             + self.filtered_by_traces_per_solution_cap
             + self.filtered_by_traces_per_problem_cap
+            + self.filtered_by_families_per_solution_cap
         )
         assert filtered_sum == self.filtered_trace_count
         if self.filtering_config.max_trace_families is not None:
@@ -224,7 +228,27 @@ def filter_traces(
                 filtered_by_traces_per_family_cap += len(family_traces) - len(keep_indices)
                 trace_families[parent_id] = [family_traces[idx] for idx in sorted(keep_indices)]
 
-    # step 2: per-solution capping (round-robin across families within solution)
+    # step 2a: per-solution family capping (keeps all members of the selected families)
+    filtered_by_families_per_solution_cap: int = 0
+    if filtering_config.max_families_per_solution is not None:
+        solution_to_family_ids: dict[
+            pyine.data.traces.dataset_utils.SolutionIdentifier,
+            list[pyine.data.traces.dataset_utils.TraceIdentifier],
+        ] = collections.defaultdict(list)
+        for parent_id in trace_families:
+            solution_to_family_ids[parent_id.get_parent_identifier()].append(parent_id)
+        for solution_id in sorted(solution_to_family_ids, key=str):  # input order must not affect RNG draws
+            family_ids = solution_to_family_ids[solution_id]
+            if len(family_ids) > filtering_config.max_families_per_solution:
+                sorted_family_ids = sorted(family_ids, key=str)
+                keep_indices = rng.permutation(len(sorted_family_ids))[: filtering_config.max_families_per_solution]
+                kept_family_ids = {sorted_family_ids[int(idx)] for idx in keep_indices}
+                for fid in sorted_family_ids:
+                    if fid not in kept_family_ids:
+                        filtered_by_families_per_solution_cap += len(trace_families[fid])
+                        del trace_families[fid]
+
+    # step 2b: per-solution trace capping (round-robin across families within solution)
     filtered_by_traces_per_solution_cap: int = 0
     if filtering_config.max_traces_per_solution is not None:
         solution_to_families: dict[
@@ -331,4 +355,5 @@ def filter_traces(
         filtered_by_traces_per_family_cap=filtered_by_traces_per_family_cap,
         filtered_by_traces_per_solution_cap=filtered_by_traces_per_solution_cap,
         filtered_by_traces_per_problem_cap=filtered_by_traces_per_problem_cap,
+        filtered_by_families_per_solution_cap=filtered_by_families_per_solution_cap,
     )

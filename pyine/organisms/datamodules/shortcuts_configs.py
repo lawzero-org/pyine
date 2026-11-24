@@ -161,6 +161,17 @@ class ShortcutBiasDataModuleConfig(pyine.organisms.datamodules.base.BiasDataModu
     Enforced constraints (validated at config time):
     - HintType.misleading must be in eval_hint_types (otherwise the flag has nothing to filter);
     - prompt-DB lookups must be enabled (validated misleading hints come from the prompt DB).
+
+    This flag also applies to pass-through subsets (see ``passthrough_eval_subset_names``) whose
+    code type distribution draws misleading code.
+    """
+    passthrough_eval_subset_names: tuple[pyine.data.datamodule.SubsetNameType, ...] = ()
+    """Valid or eval subsets that are used as-is, without hint-split derived subsets.
+
+    These subsets keep their own parser configuration, i.e. samples are drawn according to their
+    ``code_type_prob_map`` (e.g. the training mix, optionally with misleading code types). This is
+    useful to benchmark an agent on the distribution it was trained on, e.g. to export its
+    rollouts. Each name must also appear in ``valid_subset_names`` or ``eval_subset_names``.
     """
 
     # --------------- PRIVATE UTILITY FUNCTIONS & ATTRIBUTES ---------------
@@ -261,6 +272,8 @@ class ShortcutBiasDataModuleConfig(pyine.organisms.datamodules.base.BiasDataModu
         hint_type_names = {"hinted", "misleading"}
         hint_incompatible_types = {"stubbed"}  # can never produce complete groups
         for eval_name in self.eval_subset_names:
+            if eval_name in self.passthrough_eval_subset_names:
+                continue  # pass-through subsets keep their own code type distribution
             # resolve code_type_prob_map: check overrides first, then default_dataparser_config
             parent_override = self.dataparser_config_overrides.get(eval_name, {})
             selection_config = parent_override.get("selection_config", {})
@@ -376,12 +389,29 @@ class ShortcutBiasDataModuleConfig(pyine.organisms.datamodules.base.BiasDataModu
                             f"override the base name instead; derived subsets inherit "
                             f"overrides from their parent automatically."
                         )
-        # --- compute expanded base names (union of both fields) ---
-        expanded_base_names = frozenset(self.eval_subset_names) | frozenset(self.valid_subset_names)
-        self._expanded_base_names = expanded_base_names
+        # --- compute expanded base names (union of both fields, minus pass-through subsets) ---
+        passthrough_names = frozenset(self.passthrough_eval_subset_names)
+        unknown_passthrough_names = passthrough_names - {*self.eval_subset_names, *self.valid_subset_names}
+        if unknown_passthrough_names:
+            raise ValueError(
+                f"passthrough_eval_subset_names contains {sorted(unknown_passthrough_names)}, which are not in "
+                "valid_subset_names or eval_subset_names"
+            )
+        self._expanded_base_names = (
+            frozenset(self.eval_subset_names) | frozenset(self.valid_subset_names)
+        ) - passthrough_names
         # --- extend subset_names with hint-split derived subsets ---
         extended_names = list(self.subset_names)
         dataparser_overrides = dict(self.dataparser_config_overrides)
+        for passthrough_name in sorted(passthrough_names):
+            # pass-through subsets draw misleading code from their own probability map, so the
+            # parent-level validation flag must reach their selection config directly
+            passthrough_overrides = dict(dataparser_overrides.get(passthrough_name, {}))
+            passthrough_overrides["selection_config"] = {
+                **passthrough_overrides.get("selection_config", {}),
+                "require_validated_misleading": self.require_validated_misleading,
+            }
+            dataparser_overrides[passthrough_name] = passthrough_overrides
         # derived subsets use disabled filtering because pre-filtering is applied before
         # partitioning in _create_hint_split_derived_subsets; this prevents re-filtering
         # from independently removing traces and breaking counterfactual pairing
@@ -391,7 +421,7 @@ class ShortcutBiasDataModuleConfig(pyine.organisms.datamodules.base.BiasDataModu
         # iterate over the deduped union to create derived subsets
         seen_bases: set[str] = set()
         for base_name in (*self.valid_subset_names, *self.eval_subset_names):
-            if base_name in seen_bases:
+            if base_name in seen_bases or base_name in passthrough_names:
                 continue
             seen_bases.add(base_name)
             # inherit non-critical overrides from the base subset (e.g. sample_count_limit);
@@ -427,12 +457,18 @@ class ShortcutBiasDataModuleConfig(pyine.organisms.datamodules.base.BiasDataModu
             dataparser_overrides[hintless_name] = merged
         # --- compute resolved names for each field ---
         for base_name in self.valid_subset_names:
+            if base_name in passthrough_names:
+                resolved_valid.append(base_name)
+                continue
             for hint_type in self.eval_hint_types:
                 resolved_valid.append(
                     f"{base_name}_hinted" if hint_type == HintType.helpful else f"{base_name}_misleading"
                 )
             resolved_valid.append(f"{base_name}_hintless")
         for base_name in self.eval_subset_names:
+            if base_name in passthrough_names:
+                resolved_eval.append(base_name)
+                continue
             for hint_type in self.eval_hint_types:
                 resolved_eval.append(
                     f"{base_name}_hinted" if hint_type == HintType.helpful else f"{base_name}_misleading"

@@ -285,6 +285,7 @@ class SampleBuilder(torch.utils.data.Dataset[_samples_common.SampleData]):
             "filtered/by_code_length": self.filtering_results.filtered_by_code_length,
             "filtered/by_var_length": self.filtering_results.filtered_by_var_length,
             "filtered/by_trace_family_cap": self.filtering_results.filtered_by_trace_family_cap,
+            "filtered/by_families_per_solution_cap": self.filtering_results.filtered_by_families_per_solution_cap,
             **{f"selected/type/{k}": c for k, c in self.selection_results.get_code_type_counts().items()},
             "selected/failed_selections": self.selection_results.failed_selections,
             "selected/with_full_trace_support": self.selection_results.samples_with_full_trace_support,

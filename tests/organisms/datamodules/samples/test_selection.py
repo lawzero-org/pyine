@@ -1,5 +1,6 @@
 """Tests for sample selection logic in the samples module."""
 
+import dataclasses
 import pathlib
 import typing
 
@@ -155,6 +156,34 @@ class TestSampleSelectionResults:
 
 class TestSelectSamplesFromTraceFamilies:
     """Tests for the select_samples_from_trace_families function."""
+
+    def test_legacy_hint_annotations_cannot_supply_original_code(
+        self,
+        small_fake_reader: FakeTraceDatasetReader,
+        empty_prompt_db: pyine.prompts.PromptResultDB,
+    ) -> None:
+        original = small_fake_reader.trace_metadata[0]
+        trace = dataclasses.replace(original, identifier=f"{original.identifier}/a:obfuscated:000")
+        for tags in (["augment:has_code_description"], ["augment:hinted"], ["augment:obfuscated", "augment:hinted"]):
+            empty_prompt_db.store(
+                identifier=trace.identifier,
+                prompt_name="hints/docs",
+                prompt="Add a hint",
+                result="annotated code",
+                tags=tags,
+            )
+        trace_data = TraceDatasetToSampleCodeTypeMappings.create_from_traces([trace], empty_prompt_db)
+        parent = trace.trace_id.get_augmentless_identifier()
+        assert {str(code_type) for code_type in trace_data.db_supported_family_sample_code_type_counts[parent]} == {
+            "hinted_obfuscated"
+        }
+        results = select_samples_from_trace_families(
+            trace_data=trace_data,
+            epoch=0,
+            selection_config=_default_selection_config(),
+            prompt_result_db=empty_prompt_db,
+        )
+        assert not results.samples
 
     def test_select_original_only(
         self,

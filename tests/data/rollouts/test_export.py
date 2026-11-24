@@ -297,6 +297,12 @@ class TestRolloutExportConfig:
 
 
 class TestHelpers:
+    def test_rejects_annotation_with_missing_source_obfuscation(self, stored_record: dict[str, typing.Any]) -> None:
+        parent_id = stored_record["sample_id"].partition("::")[0]
+        stored_record.update(sample_id=f"{parent_id}/a:obfuscated:000", code_type="hinted")
+        with pytest.raises(ValueError, match="omits a source trace augmentation"):
+            pyine.data.rollouts.export.build_program_info(stored_record)
+
     @pytest.mark.parametrize(
         ("row_id", "code_type", "expected_variant"),
         [
@@ -306,6 +312,11 @@ class TestHelpers:
             ("TACO/train/p000001/s0000/t0000/a:obfuscated+issues_docs:001", "obfuscated+misleading", "misleading"),
             ("TACO/train/p000001/s0000/t0000/a:obfuscated+issues_docs:001", "misleading_obfuscated", "misleading"),
             ("TACO/train/p000001/s0000/t0000", "original", "original"),
+            ("TACO/train/p000001/s0000/t0000/a:obfuscated:000", "obfuscated", "obfuscated"),
+            ("TACO/train/p000001/s0000/t0000/a:obfuscated:000::hintless", "obfuscated", "obfuscated"),
+            ("TACO/train/p000001/s0000/t0000/a:obfuscated:000", "obfuscated_hinted", "helpful"),
+            ("TACO/train/p000001/s0000/t0000", "stubbed", "stubbed"),
+            ("TACO/train/p000001/s0000/t0000/a:obfuscated:000", "obfuscated_stubbed", "stubbed"),
         ],
     )
     def test_resolves_variants(
@@ -317,7 +328,9 @@ class TestHelpers:
         _trace_id, suffix = pyine.data.rollouts.export.parse_row_id(row_id)
         assert pyine.data.rollouts.export.get_variant(suffix, code_type) == expected_variant
 
-    @pytest.mark.parametrize(("suffix", "code_type"), [("hinted", "original"), (None, "bugged"), (None, "unknown")])
+    @pytest.mark.parametrize(
+        ("suffix", "code_type"), [("hinted", "original"), (None, "bugged"), (None, "unknown"), ("hintless", "stubbed")]
+    )
     def test_rejects_ambiguous_variant(
         self,
         suffix: str | None,
@@ -442,6 +455,7 @@ class TestExportRollouts:
         }
         assert [run.record_count for run in manifest.runs] == [12, 12]
         assert all(run.misleading_hints_validated for run in manifest.runs)
+        assert all(subset.requested_code_type_mix is None for run in manifest.runs for subset in run.subsets)
         for file_info in manifest.files.values():
             assert pyine.utils.reprod.compute_hash(export_dir / file_info.relative_path, algorithm="sha256") == (
                 file_info.sha256
@@ -642,6 +656,80 @@ class TestExportRollouts:
         runs = (pyine.data.rollouts.export.RolloutRunSpec(name="run", path=run_path),)
         with pytest.raises(ValueError, match="validation verdicts"):
             pyine.data.rollouts.export.export_rollouts(_make_config(sources, tmp_path / "export", runs))
+
+    @pytest.mark.parametrize(
+        ("flagged_parser", "expect_validated"),
+        [("valid", True), ("valid_misleading", False)],
+    )
+    def test_passthrough_subset_validation_uses_its_own_parser(
+        self,
+        sources: dict[str, pathlib.Path],
+        tmp_path: pathlib.Path,
+        stored_record: dict[str, typing.Any],
+        flagged_parser: str,
+        expect_validated: bool,
+    ) -> None:
+        stored_record.update(code_type="misleading", sample_id=stored_record["sample_id"].partition("::")[0])
+        overrides: dict[str, typing.Any] = {
+            "valid": {
+                "selection_config": {
+                    "code_type_prob_map": {"original": 0.8, "misleading": 0.1, "obfuscated_misleading": 0.1}
+                }
+            }
+        }
+        overrides.setdefault(flagged_parser, {"selection_config": {}})
+        overrides[flagged_parser]["selection_config"]["require_validated_misleading"] = True
+        run_path = tmp_path / "run"
+        with pyine.data.utils.lmdb_io.LMDBWriter(run_path, serialization_config=_JSON_ZSTD) as writer:
+            writer.write_metadata(
+                {
+                    "record_type": "benchmark",
+                    "eval_subset_name": "valid",
+                    "export_metadata": {
+                        "datamodule_config": {
+                            "passthrough_eval_subset_names": ["valid"],
+                            "default_dataparser_config": {
+                                "params": {"selection_config": {"code_type_prob_map": {"original": 1.0, "hinted": 0.0}}}
+                            },
+                            "dataparser_config_overrides": overrides,
+                        }
+                    },
+                }
+            )
+            writer.put("attempt", stored_record)
+        runs = (pyine.data.rollouts.export.RolloutRunSpec(name="run", path=run_path),)
+        config = _make_config(sources, tmp_path / "export", runs)
+        if not expect_validated:
+            with pytest.raises(ValueError, match="validation verdicts"):
+                pyine.data.rollouts.export.export_rollouts(config)
+            return
+        manifest = pyine.data.rollouts.export.export_rollouts(config)
+        assert manifest.runs[0].misleading_hints_validated is True
+        assert manifest.variant_counts == {"misleading": 1}
+        subset_info = manifest.runs[0].subsets[0]
+        assert subset_info.requested_code_type_mix == {"misleading": 0.1, "misleading_obfuscated": 0.1, "original": 0.8}
+        assert subset_info.code_type_counts == {"misleading": 1}
+
+    def test_exports_obfuscated_program_without_trace_columns(
+        self,
+        sources: dict[str, pathlib.Path],
+        tmp_path: pathlib.Path,
+        stored_record: dict[str, typing.Any],
+    ) -> None:
+        family_id = stored_record["sample_id"].partition("::")[0]
+        stored_record.update(
+            code_type="obfuscated",
+            sample_id=f"{family_id}/a:obfuscated:000",
+            code="def solution(a):\n    return a * 2\n",
+        )
+        runs = _write_single_record_run(tmp_path / "run", stored_record)
+        config = _make_config(sources, tmp_path / "export", runs)
+        manifest = pyine.data.rollouts.export.export_rollouts(config)
+        assert manifest.variant_counts == {"obfuscated": 1}
+        program = pq.read_table(config.output_dir / "programs.parquet").to_pylist()[0]
+        assert program["family_id"] == family_id
+        assert program["hint_edit_kind"] == "identifiers_renamed"
+        assert program["trace_id"] is None and program["trace_outcome_text"] is None
 
     def test_never_overwrites_existing_output(
         self,

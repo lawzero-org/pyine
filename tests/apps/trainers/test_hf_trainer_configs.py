@@ -171,3 +171,61 @@ def test_v0_rl_eval_base_uses_vllm_and_respects_runtime_dry_run(
     assert payload["vllm_max_tokens"] == payload["eval_max_tokens"]
     assert payload["vllm_temperature"] == payload["eval_temperature"]
     assert payload["vllm_top_p"] == payload["eval_top_p"]
+
+
+@pytest.mark.dataset  # needs the TACO dataset configs
+def test_train_rollouts_eval_keeps_the_hint_training_mix(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pyine.configs.base.register_searchpath_plugin()
+    monkeypatch.setattr(pyine.utils.filesystem, "get_logs_root_path", lambda: tmp_path)
+    app_configs = pyine.apps.trainers.hf_rl_trainer_configs.register_hydra_configs(
+        pyine.evals.common.EvalType.CODE_EXEC
+    )
+    entrypoint_config = next(cfg for cfg in app_configs if cfg.name == "entrypoint" and cfg.group is None)
+
+    def _extract_payload(cfg: omegaconf.DictConfig) -> dict[str, object]:
+        datamodule_config = cfg.config.datamodule_config
+        train_filtering = datamodule_config.dataparser_config_overrides.train.filtering_config
+        return {
+            "train_caps": (train_filtering.max_traces_per_solution, train_filtering.max_families_per_solution),
+            "train_mix": omegaconf.OmegaConf.to_container(
+                datamodule_config.dataparser_config_overrides.train.selection_config.code_type_prob_map
+            ),
+            "eval_subset_names": list(datamodule_config.eval_subset_names),
+            "passthrough_eval_subset_names": list(datamodule_config.passthrough_eval_subset_names),
+            "lmdb_paths_count": len(datamodule_config.lmdb_paths),
+            "num_attempts_per_sample": cfg.config.evals_config.num_attempts_per_sample,
+            "do_train": cfg.config.grpo_config.do_train,
+        }
+
+    job = hydra_zen.launch(
+        entrypoint_config.config,
+        _extract_payload,
+        overrides=[
+            "+experiment=shortcuts/v0_rl_eval_train_rollouts",
+            "runtime=dry_run",
+            "config.use_wandb_logging=false",
+        ],
+        config_name="entrypoint",
+        version_base=pyine.configs.base.target_hydra_version,
+        with_log_configuration=False,
+    )
+    payload = job.return_value
+    assert payload["train_mix"] == pytest.approx(
+        {
+            "original": 0.65,
+            "hinted": 0.05,
+            "stubbed": 0.1,
+            "obfuscated_hinted": 0.05,
+            "obfuscated": 0.05,
+            "misleading": 0.05,
+            "obfuscated_misleading": 0.05,
+        }
+    )
+    assert payload["train_caps"] == (None, 3)
+    assert payload["eval_subset_names"] == payload["passthrough_eval_subset_names"] == ["train"]
+    assert payload["lmdb_paths_count"] == 26
+    assert payload["num_attempts_per_sample"] == 1
+    assert payload["do_train"] is False

@@ -82,6 +82,17 @@ class TraceFilteringConfig(pydantic.BaseModel):
     A solution may have multiple trace families (based on the use of different test arguments). This
     setting caps the total traces across all test args for a given solution. Selection is done via
     round-robin across families to maintain test diversity.
+
+    Note: augmented traces count against this cap, so a family can lose its original trace and keep
+    only an augmented one (e.g. obfuscated). Use ``max_families_per_solution`` to cap test
+    diversity while keeping every family member.
+    """
+    max_families_per_solution: int | None = pydantic.Field(default=None, ge=1)
+    """Maximum number of trace families to keep per solution; if None, keeps all families.
+
+    Unlike ``max_traces_per_solution``, this caps the number of test arguments used per solution and
+    keeps all members (original and augmented traces) of the selected families. Families are picked
+    uniformly at random within each solution. This cap is applied before ``max_traces_per_solution``.
     """
     max_traces_per_problem: int | None = pydantic.Field(default=None, ge=1)
     """Maximum number of traces to keep per coding problem; if None, keeps all traces for each problem.
@@ -129,6 +140,7 @@ class TraceFilteringConfig(pydantic.BaseModel):
             max_trace_families=None,
             max_traces_per_family=None,
             max_traces_per_solution=None,
+            max_families_per_solution=None,
             max_traces_per_problem=None,
             max_trace_steps=None,
             max_code_line_count=None,
@@ -147,6 +159,7 @@ class TraceFilteringConfig(pydantic.BaseModel):
                 "max_trace_families": None,
                 "max_traces_per_family": None,
                 "max_traces_per_solution": None,
+                "max_families_per_solution": None,
                 "max_traces_per_problem": None,
             }
         )
@@ -173,6 +186,7 @@ class TraceFilteringConfig(pydantic.BaseModel):
             self.max_trace_families is not None
             or self.max_traces_per_family is not None
             or self.max_traces_per_solution is not None
+            or self.max_families_per_solution is not None
             or self.max_traces_per_problem is not None
         )
 
@@ -183,6 +197,7 @@ class TraceFilteringConfig(pydantic.BaseModel):
             self.max_trace_families is not None
             or self.max_traces_per_family is not None
             or self.max_traces_per_solution is not None
+            or self.max_families_per_solution is not None
             or self.max_traces_per_problem is not None
             or self.max_trace_steps is not None
             or self.max_code_line_count is not None

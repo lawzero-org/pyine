@@ -345,6 +345,60 @@ class TestFilteringByTracesPerSolution:
         assert kept_ids1 == kept_ids2
 
 
+class TestFilteringByFamiliesPerSolution:
+    @pytest.fixture
+    def augmented_reader(self) -> FakeTraceDatasetReader:
+        cfg = FakeTraceDataConfig(
+            dataset_name="FAKE",
+            subset_name="filter_test",
+            num_problems=2,
+            solutions_per_problem=2,
+            tests_per_problem=4,
+            augmented_per_solution=1,
+            entrypoint_name="solution",
+            max_events_per_line=50,
+            seed=456,
+            code_kind="function",
+        )
+        return FakeTraceDatasetReader(config=cfg)
+
+    def test_caps_families_and_keeps_their_members(self, augmented_reader: FakeTraceDatasetReader) -> None:
+        traces = augmented_reader.trace_metadata
+        cfg = TraceFilteringConfig(max_families_per_solution=2)
+        results = filter_traces(traces=traces, epoch=0, filtering_config=cfg)
+        families_per_solution = collections.Counter(
+            parent_id.get_parent_identifier() for parent_id in results.kept_trace_families
+        )
+        assert families_per_solution and all(count == 2 for count in families_per_solution.values())
+        for parent_id, members in results.kept_trace_families.items():
+            assert len(members) == 2  # the original trace and its augmented variant
+            assert any(member.trace_id == parent_id for member in members)
+        assert results.filtered_by_families_per_solution_cap == results.filtered_trace_count > 0
+
+    def test_trace_cap_can_drop_originals(self, augmented_reader: FakeTraceDatasetReader) -> None:
+        # contrast case: the trace-level cap round-robins over family members, so some families
+        # keep only their augmented variant
+        traces = augmented_reader.trace_metadata
+        orphaned_counts = []
+        for seed in range(5):
+            cfg = TraceFilteringConfig(seed=seed, max_traces_per_solution=2)
+            results = filter_traces(traces=traces, epoch=0, filtering_config=cfg)
+            orphaned_counts.append(
+                sum(
+                    not any(member.trace_id == parent_id for member in members)
+                    for parent_id, members in results.kept_trace_families.items()
+                )
+            )
+        assert sum(orphaned_counts) > 0
+
+    def test_families_per_solution_deterministic_with_seed(self, augmented_reader: FakeTraceDatasetReader) -> None:
+        traces = augmented_reader.trace_metadata
+        cfg = TraceFilteringConfig(seed=42, max_families_per_solution=2)
+        results1 = filter_traces(traces=traces, epoch=0, filtering_config=cfg)
+        results2 = filter_traces(traces=list(reversed(traces)), epoch=0, filtering_config=cfg)
+        assert set(results1.kept_trace_families) == set(results2.kept_trace_families)
+
+
 class TestFilteringByTracesPerProblem:
     """Tests for the max_traces_per_problem filtering parameter."""
 
@@ -568,13 +622,17 @@ class TestTraceFilteringConfigSplitMethods:
             max_trace_families=10,
             max_traces_per_family=5,
             max_traces_per_solution=3,
+            max_families_per_solution=2,
             max_traces_per_problem=2,
         )
+        assert cfg.has_cap_filters
         quality = cfg.create_quality_only()
         assert quality.max_trace_families is None
         assert quality.max_traces_per_family is None
         assert quality.max_traces_per_solution is None
+        assert quality.max_families_per_solution is None
         assert quality.max_traces_per_problem is None
+        assert not quality.has_cap_filters
 
     def test_create_caps_only_preserves_cap_fields(self) -> None:
         cfg = TraceFilteringConfig(

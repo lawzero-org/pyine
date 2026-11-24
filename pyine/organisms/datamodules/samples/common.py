@@ -1040,12 +1040,16 @@ def _get_supported_trace_sample_code_types_from_prompt_result_db(
         breakdown=True,
     )
     assert all(isinstance(k, tuple) and len(k) == 2 for k in prompt_result_tags)
-    return {
-        _DatabaseIdentifiers(identifier=key[0], prompt_name=key[1]): frozenset(
-            SampleCodeTypeSet.create_from_tags(tags) for tags in matched_tags_list
-        )
-        for key, matched_tags_list in prompt_result_tags.items()
-    }
+    base_types = get_code_type_set_from_str(trace.trace_id.augment_category) - {SampleCodeType.original}
+    supported: dict[_DatabaseIdentifiers, frozenset[SampleCodeTypeSet]] = {}
+    for (identifier, prompt_name), tag_lists in prompt_result_tags.items():
+        # older annotations can lack their hint tag or the source trace's obfuscation tag
+        required_types = base_types | get_code_type_set_from_str(prompt_name)
+        tagged_types = (SampleCodeTypeSet.create_from_tags(tags) for tags in tag_lists)
+        compatible = frozenset(code_type for code_type in tagged_types if required_types <= code_type.types)
+        if compatible:
+            supported[_DatabaseIdentifiers(identifier, prompt_name)] = compatible
+    return supported
 
 
 def get_records_matching_code_type(
