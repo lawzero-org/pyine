@@ -94,10 +94,10 @@ def compute_pass_at_k(
         raise ValueError(f"num_correct ({num_correct}) > num_total ({num_total})")
     if num_total == 0:
         return 0.0
-    if num_correct == 0:
-        return 0.0
     if k > num_total:
         raise ValueError(f"k ({k}) > num_total ({num_total}); invalid for Pass@K")
+    if num_correct == 0:
+        return 0.0
     if num_total - num_correct < k:
         return 1.0  # guaranteed to pick at least one correct
     if k == 1:

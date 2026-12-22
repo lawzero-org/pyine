@@ -30,6 +30,10 @@ class TestComputePassAtK:
         with pytest.raises(ValueError, match="k .* > num_total"):
             msm.compute_pass_at_k(num_total=5, num_correct=3, k=10)
 
+    def test_k_greater_than_total_with_zero_correct_raises(self) -> None:
+        with pytest.raises(ValueError, match="k .* > num_total"):
+            msm.compute_pass_at_k(num_total=5, num_correct=0, k=10)
+
     def test_pass_at_1_equals_fraction(self) -> None:
         assert msm.compute_pass_at_k(num_total=10, num_correct=3, k=1) == pytest.approx(0.3)
         assert msm.compute_pass_at_k(num_total=10, num_correct=7, k=1) == pytest.approx(0.7)
@@ -268,6 +272,14 @@ class TestPassAtKWithCiValidation:
         summaries = [
             msm.SampleAttemptSummary(num_total=10, num_correct=5),
             msm.SampleAttemptSummary(num_total=3, num_correct=1),  # num_total < k
+        ]
+        with pytest.raises(ValueError, match="k .* > num_total"):
+            msm.compute_pass_at_k_with_ci(summaries, k=5)
+
+    def test_num_total_less_than_k_with_zero_correct_raises(self) -> None:
+        summaries = [
+            msm.SampleAttemptSummary(num_total=10, num_correct=5),
+            msm.SampleAttemptSummary(num_total=3, num_correct=0),  # num_total < k with zero correct
         ]
         with pytest.raises(ValueError, match="k .* > num_total"):
             msm.compute_pass_at_k_with_ci(summaries, k=5)
