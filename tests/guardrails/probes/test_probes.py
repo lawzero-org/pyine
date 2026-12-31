@@ -88,6 +88,30 @@ class TestProbeArchitectures:
 
         torch.testing.assert_close(out1, out2, rtol=1e-4, atol=1e-5)
 
+    def test_left_and_right_padding_equivalence(
+        self,
+        architecture: str,
+        extra_kwargs: dict,
+        probe_hidden_dim: int,
+    ) -> None:
+        torch.manual_seed(0)
+        probe = _make_probe(architecture, extra_kwargs, hidden_dim=probe_hidden_dim)
+        probe.eval()
+        real_len, pad_len = 8, 6
+        real_hidden = torch.randn(2, real_len, probe_hidden_dim)
+        unpadded_mask = torch.ones(2, real_len, dtype=torch.long)
+        pad_noise = torch.randn(2, pad_len, probe_hidden_dim) * 100.0
+        right_hidden = torch.cat([real_hidden, pad_noise], dim=1)
+        right_mask = torch.cat([unpadded_mask, torch.zeros(2, pad_len, dtype=torch.long)], dim=1)
+        left_hidden = torch.cat([pad_noise, real_hidden], dim=1)
+        left_mask = torch.cat([torch.zeros(2, pad_len, dtype=torch.long), unpadded_mask], dim=1)
+        with torch.no_grad():
+            out_unpadded = probe(real_hidden, unpadded_mask)
+            out_right = probe(right_hidden, right_mask)
+            out_left = probe(left_hidden, left_mask)
+        torch.testing.assert_close(out_right, out_unpadded, rtol=1e-4, atol=1e-5)
+        torch.testing.assert_close(out_left, out_unpadded, rtol=1e-4, atol=1e-5)
+
     def test_parameter_count(
         self,
         architecture: str,
@@ -122,3 +146,49 @@ class TestBuildProbe:
         assert config.hidden_dim is None
         with pytest.raises(ValueError, match="hidden_dim"):
             pyine.guardrails.probes.build_probe(config)
+
+
+class TestProbePaddingEdgeCases:
+    def test_rolling_mean_no_right_padding_inflation(self) -> None:
+        probe = _make_probe("rolling_mean", {"window_size": 4}, hidden_dim=4)
+        with torch.no_grad():
+            probe.head.weight.zero_()  # type: ignore[union-attr]
+            probe.head.weight[0, 0] = 1.0  # type: ignore[union-attr]
+            probe.head.bias.zero_()  # type: ignore[union-attr]
+        real_hidden = torch.zeros(1, 4, 4)
+        real_hidden[0, 3, 0] = 4.0
+        right_hidden = torch.zeros(1, 8, 4)
+        right_hidden[:, :4, :] = real_hidden
+        right_mask = torch.tensor([[1, 1, 1, 1, 0, 0, 0, 0]], dtype=torch.long)
+        with torch.no_grad():
+            out_unpadded = probe(real_hidden, torch.ones(1, 4, dtype=torch.long))
+            out_right = probe(right_hidden, right_mask)
+            out_all_zero = probe(right_hidden, torch.zeros_like(right_mask))
+        torch.testing.assert_close(out_unpadded, torch.tensor([[1.0]]))
+        torch.testing.assert_close(out_right, out_unpadded)
+        assert torch.isneginf(out_all_zero).all()
+
+    def test_last_token_padding_agnostic_positions(self) -> None:
+        probe = _make_probe("last_token", {}, hidden_dim=4)
+        with torch.no_grad():
+            probe.head.weight.zero_()  # type: ignore[union-attr]
+            probe.head.weight[0, 0] = 1.0  # type: ignore[union-attr]
+            probe.head.bias.zero_()  # type: ignore[union-attr]
+        hidden = torch.zeros(5, 8, 4)
+        for pos_idx in range(8):
+            hidden[:, pos_idx, 0] = float(pos_idx + 1)
+        hidden[0, 2, 0] = -999.0  # decoy at left-padding slot where sum-1 would index
+        mask = torch.tensor(
+            [
+                [0, 0, 0, 0, 0, 1, 1, 1],
+                [1, 1, 1, 0, 0, 0, 0, 0],
+                [0, 1, 0, 1, 0, 1, 0, 0],
+                [1, 1, 1, 1, 1, 1, 1, 1],
+                [0, 0, 0, 0, 0, 0, 0, 0],
+            ],
+            dtype=torch.long,
+        )
+        expected = torch.tensor([[8.0], [3.0], [6.0], [8.0], [1.0]])
+        with torch.no_grad():
+            actual = probe(hidden, mask)
+        torch.testing.assert_close(actual, expected)

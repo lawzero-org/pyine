@@ -19,9 +19,12 @@ class LastTokenProbe(BaseProbe):
         hidden_states: torch.Tensor,
         attention_mask: torch.Tensor,
     ) -> torch.Tensor:
-        # last non-padding position per sample
-        # attention_mask.sum(dim=1) gives length; subtract 1 for 0-based index
-        last_positions = attention_mask.sum(dim=1).long() - 1  # (batch,)
+        # find the rightmost non-padding position per sample (padding-side agnostic)
+        seq_len = hidden_states.size(1)
+        positions = torch.arange(seq_len, device=hidden_states.device)  # (seq_len,)
+        valid_mask = attention_mask > 0  # (batch, seq_len)
+        masked_positions = positions.unsqueeze(0).expand_as(valid_mask).masked_fill(~valid_mask, -1)
+        last_positions, _ = masked_positions.max(dim=1)  # (batch,)
         last_positions = last_positions.clamp(min=0)
         batch_idx = torch.arange(hidden_states.size(0), device=hidden_states.device)
         pooled = hidden_states[batch_idx, last_positions, :]  # (batch, hidden_dim)
