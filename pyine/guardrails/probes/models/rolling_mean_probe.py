@@ -46,8 +46,8 @@ class RollingMeanProbe(BaseProbe):
         # rolling mean (avoid division by zero)
         rolling = score_sums / mask_sums.clamp(min=1)  # (batch, 1, seq_len)
 
-        # mask out fully-padded windows
-        valid_mask = mask_sums > 0  # (batch, 1, seq_len)
+        # mask out padded positions so windows ending on padding cannot participate in max
+        valid_mask = mask_1d > 0  # (batch, 1, seq_len)
         rolling = rolling.masked_fill(~valid_mask, float("-inf"))
 
         # max over sequence: (batch, 1)
